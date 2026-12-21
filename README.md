@@ -155,7 +155,7 @@ The integration talks to the battery over plain `http://`, so the username and p
 | Lowest cell voltage (`min_cell_voltage`) | Per module, in V | `sensor.byd_hv_array_01_module_07_min_cell_voltage` |
 | Module power (estimate) | Per module, in W | `sensor.byd_hv_array_01_module_07_power` |
 
-`CellVolDiff` is the difference between the highest and lowest cell voltage reported for a module. For example, `0.002 V` equals `2 mV`. The `BalanceCtrl` sensor mirrors the checkbox shown on the **Run Data** page. The firmware’s interpretation of that checkbox is unverified.
+`CellVolDiff` is the difference between the highest and lowest cell voltage reported for a module. For example, `0.002 V` equals `2 mV`. The `BalanceCtrl` sensor mirrors the checkbox shown on the **Run Data** page. The firmware’s interpretation of that checkbox is unverified. Home Assistant places these sensors in the module device’s **Diagnostic** section, below its regular sensor entities.
 
 `max_voltage_cell_number` and `min_voltage_cell_number` hold the number of the cell with the highest and the lowest voltage in that module, numbered as the battery reports them. `max_cell_voltage` and `min_cell_voltage` show the voltage of those two cells. If several cells share the extreme value, the lowest cell number is shown.
 

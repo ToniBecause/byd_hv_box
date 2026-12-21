@@ -66,6 +66,10 @@ def _install_homeassistant_stub():
         MEASUREMENT = "measurement"
         TOTAL_INCREASING = "total_increasing"
 
+    class EntityCategory:
+        CONFIG = "config"
+        DIAGNOSTIC = "diagnostic"
+
     @dataclasses.dataclass
     class SensorEntityDescription:
         key: str
@@ -73,6 +77,7 @@ def _install_homeassistant_stub():
         native_unit_of_measurement: str = None
         device_class: str = None
         state_class: str = None
+        entity_category: str = None
 
     class SensorEntity:
         pass
@@ -121,6 +126,7 @@ def _install_homeassistant_stub():
         CONF_HOST="host",
         CONF_PASSWORD="password",
         CONF_USERNAME="username",
+        EntityCategory=EntityCategory,
         UnitOfElectricCurrent=UnitOfElectricCurrent,
         UnitOfElectricPotential=UnitOfElectricPotential,
         UnitOfEnergy=UnitOfEnergy,
@@ -681,6 +687,29 @@ class EntityTests(unittest.TestCase):
         self.assertEqual(device_info["via_device"], ("byd_hv_box", "192.0.2.1"))
         self.assertEqual(device_info["name"], "BYD HV Array 01 Module 07")
         self.assertEqual(device_info["manufacturer"], "BYD")
+
+    def test_balance_ctrl_is_diagnostic_without_changing_its_name_or_id(self):
+        coordinator = SimpleNamespace(data={})
+        description = sensor._module_sensor(
+            "array_01_module_07_cell_01_balance_ctrl"
+        )
+        entity = sensor.BydHvBoxSensor(
+            coordinator, "192.0.2.1", sensor.CELL_DATA, description
+        )
+
+        self.assertEqual(
+            description.entity_category, sensor.EntityCategory.DIAGNOSTIC
+        )
+        self.assertEqual(
+            description.name, "BYD HV Array 01 Module 07 Cell 01 Balance Ctrl"
+        )
+        self.assertEqual(
+            entity._attr_unique_id,
+            "192.0.2.1_array_01_module_07_cell_01_balance_ctrl",
+        )
+        self.assertIsNone(
+            sensor._module_sensor("array_01_module_07_cell_01_voltage").entity_category
+        )
 
     def test_module_device_identifiers_distinguish_arrays_and_modules(self):
         identifiers = [
