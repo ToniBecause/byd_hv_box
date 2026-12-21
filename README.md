@@ -22,7 +22,7 @@ Die Überwachung einzelner Zellspannungen wurde an einer älteren BYD Battery-Bo
 
 ### Installation
 
-1. Füge das Repository in HACS unter **Integrationen → ⋮ → Benutzerdefinierte Repositories** mit der Kategorie **Integration** hinzu: `https://github.com/ToniBecause/byd_hv_box`. Das ist eine manuelle Custom-Repository-Installation und bedeutet nicht, dass die Integration bereits im HACS-Standard-Store gelistet ist. Alternativ kopierst du den Ordner `custom_components/byd_hv_box/` aus diesem Repository in den Ordner `custom_components/` deines Home-Assistant-Konfigurationsordners.
+1. Öffne [BYD HV BOX im Home Assistant Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ToniBecause&repository=byd_hv_box&category=integration). Solange die Integration noch nicht im Marketplace-Katalog gelistet ist, kannst du das Repository dort als benutzerdefiniertes Repository hinzufügen; dafür benötigt Home Assistant eine GitHub-Verbindung. Alternativ kopierst du den Ordner `custom_components/byd_hv_box/` aus diesem Repository in den Ordner `custom_components/` deines Home-Assistant-Konfigurationsordners.
 2. Starte Home Assistant neu.
 3. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen** und wähle **BYD HV BOX**.
 4. Gib die lokale Adresse deines Akkus und die Zugangsdaten seiner Weboberfläche ein. Mit **Zellen und Module überwachen** schaltest du die einzelnen Zellspannungen und die Modul-Diagnosewerte ein. Beim Speichern prüft die Integration, ob sie den Akku erreicht und die Anmeldung akzeptiert wird.
@@ -132,7 +132,7 @@ Individual cell voltage monitoring was tested on a legacy BYD Battery-Box HV 10.
 
 ### Installation
 
-1. In HACS, add the repository under **Integrations → ⋮ → Custom repositories** with the category **Integration**: `https://github.com/ToniBecause/byd_hv_box`. This is a manual custom-repository installation; it does not mean the integration is listed in the HACS default store. Alternatively, copy the `custom_components/byd_hv_box/` folder from this repository into the `custom_components/` folder of your Home Assistant configuration directory.
+1. Open [BYD HV BOX in the Home Assistant Marketplace](https://my.home-assistant.io/redirect/marketplace_repository/?owner=ToniBecause&repository=byd_hv_box&category=integration). Until the integration is listed in the Marketplace catalog, you can add the repository there as a custom repository; Home Assistant needs a GitHub connection for this. Alternatively, copy the `custom_components/byd_hv_box/` folder from this repository into the `custom_components/` folder of your Home Assistant configuration directory.
 2. Restart Home Assistant.
 3. Open **Settings → Devices & services → Add integration** and choose **BYD HV BOX**.
 4. Enter your battery’s local address and the credentials of its web interface. **Monitor cells and modules** switches on the individual cell voltages and the module diagnostics. When you submit the form, the integration checks that it can reach the battery and that the login is accepted.
