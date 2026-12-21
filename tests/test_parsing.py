@@ -12,8 +12,11 @@ a real page, so they protect the parsing logic against regressions but do not
 prove that a given firmware still produces this structure.
 """
 
+import ast
+import asyncio
 import dataclasses
 import importlib.util
+import json
 import math
 import sys
 import types
@@ -22,7 +25,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-SENSOR_PATH = Path(__file__).resolve().parents[1] / "sensor.py"
+SENSOR_PATH = (
+    Path(__file__).resolve().parents[1] / "custom_components" / "byd_hv_box" / "sensor.py"
+)
 
 
 def _module(name, **attrs):
@@ -133,6 +138,20 @@ def _install_homeassistant_stub():
         DataUpdateCoordinator=DataUpdateCoordinator,
         UpdateFailed=UpdateFailed,
     )
+    config_entries = _module("homeassistant.config_entries", SOURCE_IMPORT="import")
+    issue_registry = _module(
+        "homeassistant.helpers.issue_registry",
+        async_create_issue=lambda *args, **kwargs: None,
+        IssueSeverity=SimpleNamespace(WARNING="warning"),
+    )
+    device_registry = _module("homeassistant.helpers.device_registry", DeviceInfo=dict)
+    exceptions = _module(
+        "homeassistant.exceptions", ConfigEntryAuthFailed=type("ConfigEntryAuthFailed", (Exception,), {})
+    )
+    homeassistant.config_entries = config_entries
+    homeassistant.exceptions = exceptions
+    helpers.issue_registry = issue_registry
+    helpers.device_registry = device_registry
     homeassistant.components = components
     components.sensor = sensor
     homeassistant.const = const
@@ -150,8 +169,14 @@ try:
 except ImportError:
     _install_homeassistant_stub()
 
-_spec = importlib.util.spec_from_file_location("byd_sensor", SENSOR_PATH)
+# ``sensor.py`` uses relative imports. Register the package folder without
+# running its ``__init__.py`` so that ``from .const import ...`` works.
+_package = types.ModuleType("byd_hv_box")
+_package.__path__ = [str(SENSOR_PATH.parent)]
+sys.modules["byd_hv_box"] = _package
+_spec = importlib.util.spec_from_file_location("byd_hv_box.sensor", SENSOR_PATH)
 sensor = importlib.util.module_from_spec(_spec)
+sys.modules["byd_hv_box.sensor"] = sensor
 _spec.loader.exec_module(sensor)
 
 
@@ -626,6 +651,286 @@ class EntityTests(unittest.TestCase):
         self.assertEqual(
             cell._attr_unique_id, "192.0.2.1_array_01_module_07_cell_01_voltage"
         )
+
+    def test_entities_belong_to_one_device_per_host(self):
+        coordinator = SimpleNamespace(data={})
+        entity = sensor.BydHvBoxSensor(
+            coordinator, "192.0.2.1", sensor.RUN_PAGE, sensor.RUN_SENSORS[0]
+        )
+        self.assertEqual(
+            entity._attr_device_info["identifiers"], {("byd_hv_box", "192.0.2.1")}
+        )
+
+
+class ValidateConnectionTests(unittest.TestCase):
+    def check(self, expected, response=None, error=None, host="192.0.2.1"):
+        get = mock.Mock(return_value=response, side_effect=error)
+        with mock.patch.object(sensor.requests, "get", get):
+            self.assertEqual(sensor.validate_connection(host, "user", "pw"), expected)
+        return get
+
+    def test_valid_page(self):
+        get = self.check("ok", FakeResponse(RUN_HTML))
+        self.assertEqual(get.call_args.args[0], "http://192.0.2.1/asp/RunData.asp")
+        self.assertFalse(get.call_args.kwargs["allow_redirects"])
+
+    def test_wrong_credentials(self):
+        self.check("invalid_auth", FakeResponse(status_code=401))
+
+    def test_unreachable_battery(self):
+        self.check("cannot_connect", error=sensor.requests.ConnectionError())
+        self.check("cannot_connect", error=sensor.requests.Timeout())
+
+    def test_other_http_status(self):
+        self.check("cannot_connect", FakeResponse(status_code=500))
+        self.check("cannot_connect", FakeResponse(status_code=302))
+
+    def test_page_without_readings(self):
+        self.check("no_data", FakeResponse("<html><body>Login</body></html>"))
+
+    def test_host_must_be_a_plain_address(self):
+        for host in ("", "evil.example/x", "user@host", "http://192.0.2.1", "a b"):
+            with self.subTest(host=host):
+                get = self.check("invalid_host", host=host)
+                get.assert_not_called()
+        for host in ("192.0.2.1", "byd-box.local", "fe80::1", "[fe80::1]"):
+            with self.subTest(host=host):
+                self.check("ok", FakeResponse(RUN_HTML), host=host)
+
+
+class FakeHass:
+    def __init__(self):
+        self.tasks = []
+        self.flows = []
+
+        async def async_init(domain, context, data):
+            self.flows.append((domain, context, data))
+
+        self.config_entries = SimpleNamespace(flow=SimpleNamespace(async_init=async_init))
+
+    def async_create_task(self, coro, name=None):
+        self.tasks.append(coro)
+
+
+class SetupTests(unittest.TestCase):
+    def test_yaml_is_handed_over_to_an_import_flow(self):
+        hass = FakeHass()
+        config = {
+            "platform": "byd_hv_box",
+            "host": "192.0.2.1",
+            "username": "user",
+            "password": "pw",
+            "cell_voltages": True,
+        }
+        added = []
+        with mock.patch.object(sensor, "ir") as ir:
+            asyncio.run(sensor.async_setup_platform(hass, config, added.extend))
+            self.assertEqual(ir.async_create_issue.call_args.args[1:3], ("byd_hv_box", "deprecated_yaml"))
+        for task in hass.tasks:
+            asyncio.run(task)
+        self.assertEqual(added, [])  # the entry creates the entities, not the YAML
+        self.assertEqual(
+            hass.flows,
+            [("byd_hv_box", {"source": sensor.SOURCE_IMPORT}, config)],
+        )
+
+    def setup_entry(self, data, options):
+        created = []
+
+        class FakeCoordinator:
+            def __init__(self, hass, host, username, password, add_cells, config_entry):
+                created.append((host, username, password, add_cells, config_entry))
+                self.data = {}
+
+            async def async_config_entry_first_refresh(self):
+                created.append("refreshed")
+
+        entry = SimpleNamespace(data=data, options=options)
+        entities = []
+        with mock.patch.object(sensor, "BydCoordinator", FakeCoordinator):
+            asyncio.run(sensor.async_setup_entry(None, entry, entities.extend))
+        return created, entities, entry
+
+    BASE = {"host": "192.0.2.1", "username": "user", "password": "pw"}
+
+    def test_entry_creates_all_standard_sensors_after_the_first_refresh(self):
+        created, entities, entry = self.setup_entry(dict(self.BASE), {})
+        self.assertEqual(created[0][:3], ("192.0.2.1", "user", "pw"))
+        self.assertIsNone(created[0][3])
+        self.assertIs(created[0][4], entry)
+        self.assertEqual(created[1], "refreshed")
+        self.assertEqual(len(entities), 17)
+
+    def test_cell_monitoring_follows_data_and_options(self):
+        cases = [
+            ({}, {}, False),
+            ({"cell_voltages": True}, {}, True),
+            ({"cell_voltages": False}, {"cell_voltages": True}, True),
+            ({"cell_voltages": True}, {"cell_voltages": False}, False),
+        ]
+        for extra, options, enabled in cases:
+            with self.subTest(extra=extra, options=options):
+                created, _, _ = self.setup_entry({**self.BASE, **extra}, options)
+                self.assertEqual(created[0][3] is not None, enabled)
+
+    def test_cell_callback_adds_one_entity_per_new_key(self):
+        created, entities, _ = self.setup_entry({**self.BASE, "cell_voltages": True}, {})
+        before = len(entities)
+        created[0][3](["array_01_module_01_voltage", "array_01_module_01_power"])
+        added = entities[before:]
+        self.assertEqual(
+            [entity.entity_description.key for entity in added],
+            ["array_01_module_01_voltage", "array_01_module_01_power"],
+        )
+        self.assertTrue(all(entity._page == sensor.CELL_DATA for entity in added))
+
+
+class AuthFailureTests(unittest.TestCase):
+    def update(self, errors, data=None):
+        async def run_in_executor(func):
+            return data or {}, errors
+
+        coordinator = make_coordinator()
+        coordinator.hass = SimpleNamespace(async_add_executor_job=run_in_executor)
+        coordinator.name = "BYD"
+        coordinator.last_update_success = True
+        coordinator._last_errors = {}
+        return asyncio.run(coordinator._async_update_data())
+
+    def test_rejected_login_starts_reauthentication(self):
+        with self.assertRaises(sensor.ConfigEntryAuthFailed):
+            self.update({sensor.RUN_PAGE: "HTTP 401 bei Basic-Authentifizierung (x)",
+                         sensor.STATISTICS_PAGE: "HTTP 401 bei Basic-Authentifizierung (x)"})
+
+    def test_other_failures_stay_plain_update_failures(self):
+        for errors in (
+            {sensor.RUN_PAGE: "HTTP 500"},
+            {sensor.RUN_PAGE: "HTTP 401 bei Basic-Authentifizierung (x)", sensor.STATISTICS_PAGE: "HTTP 500"},
+        ):
+            with self.subTest(errors=errors):
+                with self.assertRaises(sensor.UpdateFailed):
+                    self.update(errors)
+
+    def test_partial_401_with_data_is_no_reauthentication(self):
+        data = self.update(
+            {sensor.STATISTICS_PAGE: "HTTP 401 bei Basic-Authentifizierung (x)"},
+            data={sensor.RUN_PAGE: {"current": 1.0}},
+        )
+        self.assertEqual(data, {sensor.RUN_PAGE: {"current": 1.0}})
+
+
+class StableIdTests(unittest.TestCase):
+    def test_unique_id_and_device_follow_the_first_address(self):
+        coordinator = SimpleNamespace(data={})
+        entity = sensor.BydHvBoxSensor(
+            coordinator, "192.0.2.99", sensor.RUN_PAGE, sensor.RUN_SENSORS[0], "192.0.2.1"
+        )
+        self.assertEqual(entity._attr_unique_id, "192.0.2.1_arrayvoltage")
+        self.assertEqual(entity._attr_device_info["identifiers"], {("byd_hv_box", "192.0.2.1")})
+        self.assertEqual(entity._attr_device_info["configuration_url"], "http://192.0.2.99/")
+
+    def entities(self, data):
+        created = []
+
+        class FakeCoordinator:
+            def __init__(self, hass, host, username, password, add_cells, config_entry):
+                self.data = {}
+
+            async def async_config_entry_first_refresh(self):
+                pass
+
+        entities = []
+        entry = SimpleNamespace(data=data, options={})
+        with mock.patch.object(sensor, "BydCoordinator", FakeCoordinator):
+            asyncio.run(sensor.async_setup_entry(None, entry, entities.extend))
+        return entities
+
+    def test_entry_with_a_new_address_keeps_the_old_ids(self):
+        entities = self.entities(
+            {"host": "192.0.2.99", "id_prefix": "192.0.2.1", "username": "u", "password": "p"}
+        )
+        self.assertTrue(all(e._attr_unique_id.startswith("192.0.2.1_") for e in entities))
+
+    def test_entry_without_prefix_uses_the_host_like_before(self):
+        entities = self.entities({"host": "192.0.2.1", "username": "u", "password": "p"})
+        self.assertTrue(all(e._attr_unique_id.startswith("192.0.2.1_") for e in entities))
+
+
+class PackageFileTests(unittest.TestCase):
+    PACKAGE = SENSOR_PATH.parent
+
+    def flatten(self, data, prefix=""):
+        for key, value in data.items():
+            if isinstance(value, dict):
+                yield from self.flatten(value, prefix + key + ".")
+            else:
+                yield prefix + key
+
+    def test_manifest(self):
+        manifest = json.loads((self.PACKAGE / "manifest.json").read_text())
+        self.assertEqual(manifest["domain"], "byd_hv_box")
+        self.assertIs(manifest["config_flow"], True)
+        for key in ("name", "version", "documentation", "issue_tracker", "codeowners"):
+            self.assertIn(key, manifest)
+        # hassfest wants "domain" and "name" first, the rest sorted.
+        keys = list(manifest)
+        self.assertEqual(keys[:2], ["domain", "name"])
+        self.assertEqual(keys[2:], sorted(keys[2:]))
+
+    def test_german_and_english_translations_have_the_same_keys(self):
+        files = {
+            language: json.loads(
+                (self.PACKAGE / "translations" / f"{language}.json").read_text()
+            )
+            for language in ("en", "de")
+        }
+        self.assertEqual(
+            set(self.flatten(files["en"])), set(self.flatten(files["de"]))
+        )
+
+    def test_every_error_the_check_can_return_is_translated(self):
+        errors = json.loads((self.PACKAGE / "translations" / "en.json").read_text())[
+            "config"
+        ]["error"]
+        scenarios = [
+            ("bad host!", {}),
+            ("192.0.2.1", {"error": sensor.requests.ConnectionError()}),
+            ("192.0.2.1", {"response": FakeResponse(status_code=401)}),
+            ("192.0.2.1", {"response": FakeResponse("<html></html>")}),
+        ]
+        returned = set()
+        for host, outcome in scenarios:
+            get = mock.Mock(
+                return_value=outcome.get("response"), side_effect=outcome.get("error")
+            )
+            with mock.patch.object(sensor.requests, "get", get):
+                returned.add(sensor.validate_connection(host, "user", "pw"))
+        self.assertEqual(
+            returned, {"invalid_host", "cannot_connect", "invalid_auth", "no_data"}
+        )
+        self.assertEqual(returned, set(errors))
+
+    def test_every_flow_step_is_translated(self):
+        translations = json.loads((self.PACKAGE / "translations" / "en.json").read_text())
+        known = set(translations["config"]["step"]) | set(translations["options"]["step"])
+        tree = ast.parse((self.PACKAGE / "config_flow.py").read_text())
+        used = {
+            node.value.value
+            for node in ast.walk(tree)
+            if isinstance(node, ast.keyword)
+            and node.arg == "step_id"
+            and isinstance(node.value, ast.Constant)
+        }
+        self.assertEqual(used, {"user", "reconfigure", "reauth_confirm", "init"})
+        self.assertLessEqual(used, known)
+        for reason in ("reauth_successful", "reconfigure_successful", "already_configured"):
+            self.assertIn(reason, translations["config"]["abort"])
+
+    def test_deprecated_yaml_issue_is_translated(self):
+        issues = json.loads((self.PACKAGE / "translations" / "en.json").read_text())[
+            "issues"
+        ]
+        self.assertIn("deprecated_yaml", issues)
 
 
 if __name__ == "__main__":
