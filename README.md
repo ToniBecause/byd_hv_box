@@ -161,7 +161,11 @@ The integration talks to the battery over plain `http://`, so the username and p
 
 The module power is an estimate: module voltage (`BattVol`) times the system current from the **Run Data** page. The battery reports no current per module. The modules of an array are connected in series, so the same current flows through each of them, but with several arrays in parallel the system current may differ from the current of a single array. The voltage and the current are not read at the same instant, because the integration steps through the modules one after another. The sign follows the sign of the current reported by the battery. None of these sensors needs additional HTTP requests.
 
-The update preserves the unique IDs of existing standard and cell voltage sensors, so Home Assistant can reuse their registered entity IDs.
+### Device organization and migration
+
+The main **BYD Battery-Box HV** device contains the standard sensors. When **Monitor cells and modules** is enabled, each module has a child device named, for example, **BYD HV Array 01 Module 01**. Its child device contains that module’s cell voltages and module diagnostics.
+
+Existing entity unique IDs do not change. Home Assistant updates each existing module entity’s device association to its new child device, so the registered entity IDs and their recorder history remain associated with the same entities. Standard sensors stay on the main device. The integration does not assign Home Assistant Areas; a child device does not automatically inherit an Area assigned to the main device.
 
 ### How module polling works
 
