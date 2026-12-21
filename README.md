@@ -33,19 +33,6 @@ Die Einstellung **Zellen und Module überwachen** änderst du später unter **Ei
 
 Die Integration spricht mit dem Akku über unverschlüsseltes `http://`. Benutzername und Passwort laufen daher unverschlüsselt durch dein lokales Netzwerk. Nutze sie nur in einem Netzwerk, dem du vertraust.
 
-#### Update von der YAML-Konfiguration
-
-Bisher hast du die Integration in der `configuration.yaml` eingetragen. Dieser Eintrag funktioniert weiter: Home Assistant übernimmt `host`, `username`, `password` und `cell_voltages` beim Start in einen Konfigurationseintrag und zeigt eine Reparaturmeldung an. Die Übernahme prüft die Verbindung nicht. Danach entfernst du den Eintrag `platform: byd_hv_box` aus deiner `sensor:`-Konfiguration und startest Home Assistant neu. Die eindeutigen IDs der Sensoren bleiben gleich, sodass Home Assistant ihre registrierten Entitäts-IDs weiterverwenden kann.
-
-```yaml
-sensor:
-  - platform: byd_hv_box
-    host: YOUR_BYD_BOX_IP
-    username: !secret byd_username
-    password: !secret byd_password
-    cell_voltages: true
-```
-
 ### Standard-Sensoren
 
 | Gruppe | Messwerte |
@@ -142,19 +129,6 @@ You can change **Monitor cells and modules** later under **Settings → Devices 
 If the address or the password of the battery changes, open the menu (⋮) of the entry under **Settings → Devices & services → BYD HV BOX** and choose **Reconfigure**. Your sensors and their history stay the same, even if the address changes. If the battery rejects the stored credentials, Home Assistant shows a notice itself, and you enter the new credentials there.
 
 The integration talks to the battery over plain `http://`, so the username and password cross your local network unencrypted. Use it only on a network you trust.
-
-#### Updating from the YAML configuration
-
-Earlier versions were configured in `configuration.yaml`. That entry keeps working: at startup, Home Assistant imports `host`, `username`, `password`, and `cell_voltages` into a config entry and shows a repair notice. The import does not test the connection. Afterwards, remove the `platform: byd_hv_box` entry from your `sensor:` configuration and restart Home Assistant. The sensors keep their unique IDs, so Home Assistant can reuse their registered entity IDs.
-
-```yaml
-sensor:
-  - platform: byd_hv_box
-    host: YOUR_BYD_BOX_IP
-    username: !secret byd_username
-    password: !secret byd_password
-    cell_voltages: true
-```
 
 ### Standard sensors
 
