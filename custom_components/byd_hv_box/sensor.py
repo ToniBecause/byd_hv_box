@@ -23,6 +23,7 @@ from homeassistant.const import (
     CONF_HOST,
     CONF_PASSWORD,
     CONF_USERNAME,
+    EntityCategory,
     UnitOfElectricCurrent,
     UnitOfElectricPotential,
     UnitOfEnergy,
@@ -64,7 +65,12 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
 
 
 def _sensor(
-    key, name, unit=None, device_class=None, state_class=SensorStateClass.MEASUREMENT
+    key,
+    name,
+    unit=None,
+    device_class=None,
+    state_class=SensorStateClass.MEASUREMENT,
+    entity_category=None,
 ):
     return SensorEntityDescription(
         key=key,
@@ -72,6 +78,7 @@ def _sensor(
         native_unit_of_measurement=unit,
         device_class=device_class,
         state_class=state_class,
+        entity_category=entity_category,
     )
 
 
@@ -316,7 +323,16 @@ def _module_power(values, current):
 
 def _module_sensor(key):
     name = key.replace("_", " ").title()
-    if key.endswith(("_max_voltage_cell_number", "_min_voltage_cell_number", "_serial_number", "_balance_ctrl")):
+    if key.endswith("_balance_ctrl"):
+        return _sensor(
+            key,
+            name,
+            state_class=None,
+            entity_category=EntityCategory.DIAGNOSTIC,
+        )
+    if key.endswith(
+        ("_max_voltage_cell_number", "_min_voltage_cell_number", "_serial_number")
+    ):
         return _sensor(key, name, state_class=None)
     if key.endswith("_power"):
         return _sensor(key, name, UnitOfPower.WATT, SensorDeviceClass.POWER)
