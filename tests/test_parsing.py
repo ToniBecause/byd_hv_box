@@ -661,6 +661,43 @@ class EntityTests(unittest.TestCase):
             entity._attr_device_info["identifiers"], {("byd_hv_box", "192.0.2.1")}
         )
 
+    def test_module_entities_belong_to_child_devices(self):
+        coordinator = SimpleNamespace(data={})
+        entity = sensor.BydHvBoxSensor(
+            coordinator,
+            "192.0.2.1",
+            sensor.CELL_DATA,
+            sensor._module_sensor("array_01_module_07_cell_01_voltage"),
+        )
+        device_info = entity._attr_device_info
+        self.assertEqual(
+            entity._attr_unique_id,
+            "192.0.2.1_array_01_module_07_cell_01_voltage",
+        )
+        self.assertEqual(
+            device_info["identifiers"],
+            {("byd_hv_box", "192.0.2.1_array_01_module_07")},
+        )
+        self.assertEqual(device_info["via_device"], ("byd_hv_box", "192.0.2.1"))
+        self.assertEqual(device_info["name"], "BYD HV Array 01 Module 07")
+        self.assertEqual(device_info["manufacturer"], "BYD")
+
+    def test_module_device_identifiers_distinguish_arrays_and_modules(self):
+        identifiers = [
+            next(iter(sensor._module_device_info("192.0.2.1", key)["identifiers"]))
+            for key in (
+                "array_01_module_01_voltage",
+                "array_01_module_02_voltage",
+                "array_02_module_01_voltage",
+            )
+        ]
+        self.assertEqual(len(identifiers), 3)
+        self.assertEqual(len(set(identifiers)), 3)
+
+    def test_invalid_module_sensor_key_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "Invalid module sensor key"):
+            sensor._module_device_info("192.0.2.1", "voltage")
+
 
 class ValidateConnectionTests(unittest.TestCase):
     def check(self, expected, response=None, error=None, host="192.0.2.1"):
@@ -760,6 +797,29 @@ class SetupTests(unittest.TestCase):
         self.assertIs(created[0][4], entry)
         self.assertEqual(created[1], "refreshed")
         self.assertEqual(len(entities), 17)
+
+    def test_initial_module_entities_are_added_after_main_device_entities(self):
+        class FakeCoordinator:
+            def __init__(self, hass, host, username, password, add_cells, config_entry):
+                self.data = {}
+                self.add_cells = add_cells
+
+            async def async_config_entry_first_refresh(self):
+                self.add_cells(["array_01_module_01_voltage"])
+
+        entities = []
+        entry = SimpleNamespace(
+            data={**self.BASE, "cell_voltages": True}, options={}
+        )
+        with mock.patch.object(sensor, "BydCoordinator", FakeCoordinator):
+            asyncio.run(sensor.async_setup_entry(None, entry, entities.extend))
+
+        self.assertEqual(len(entities), 18)
+        self.assertEqual(entities[0]._attr_device_info["identifiers"], {("byd_hv_box", "192.0.2.1")})
+        self.assertEqual(
+            entities[-1]._attr_device_info["via_device"],
+            ("byd_hv_box", "192.0.2.1"),
+        )
 
     def test_cell_monitoring_follows_data_and_options(self):
         cases = [

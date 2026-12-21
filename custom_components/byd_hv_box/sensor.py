@@ -51,6 +51,7 @@ HOST = re.compile(r"[A-Za-z0-9._:\[\]-]+")
 CELL_LABEL = re.compile(r"(CellVol|CellTemp)\[([1-9][0-9]*)\]:?", re.I)
 CELL_VOLTAGE_KEY = re.compile(r"cell_([0-9]+)_voltage")
 MODULE_VOLTAGE_KEY = re.compile(r"(array_[0-9]+_module_[0-9]+)_voltage")
+MODULE_SENSOR_KEY = re.compile(r"^array_([0-9]+)_module_([0-9]+)_")
 
 PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
     {
@@ -324,6 +325,23 @@ def _module_sensor(key):
     return _sensor(key, name, UnitOfElectricPotential.VOLT, SensorDeviceClass.VOLTAGE)
 
 
+def _module_device_info(id_prefix, key):
+    """Return the Home Assistant device for a module-specific sensor."""
+    match = MODULE_SENSOR_KEY.match(key)
+    if match is None:
+        raise ValueError(f"Invalid module sensor key: {key}")
+    array, module = (int(value) for value in match.groups())
+    return DeviceInfo(
+        identifiers={
+            (DOMAIN, f"{id_prefix}_array_{array:02d}_module_{module:02d}")
+        },
+        via_device=(DOMAIN, id_prefix),
+        name=f"BYD HV Array {array:02d} Module {module:02d}",
+        manufacturer="BYD",
+        model="Battery-Box HV Module",
+    )
+
+
 def _parse_statistics(html):
     soup = BeautifulSoup(html, "html.parser")
     data = {}
@@ -531,8 +549,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
     cell_voltages = entry.options.get(
         CONF_CELL_VOLTAGES, entry.data.get(CONF_CELL_VOLTAGES, False)
     )
+    pending_cell_keys = set()
+    cell_entities_ready = False
 
     def add_cell_entities(keys):
+        if not cell_entities_ready:
+            pending_cell_keys.update(keys)
+            return
         async_add_entities(
             BydHvBoxSensor(
                 coordinator, host, CELL_DATA,
@@ -548,11 +571,23 @@ async def async_setup_entry(hass, entry, async_add_entities):
     )
     # Raises ConfigEntryNotReady if the battery cannot be read, so HA retries.
     await coordinator.async_config_entry_first_refresh()
-    async_add_entities(
+    entities = [
         BydHvBoxSensor(coordinator, host, page, description, id_prefix)
-        for page, descriptions in ((RUN_PAGE, RUN_SENSORS), (STATISTICS_PAGE, STATISTICS_SENSORS))
+        for page, descriptions in (
+            (RUN_PAGE, RUN_SENSORS),
+            (STATISTICS_PAGE, STATISTICS_SENSORS),
+        )
         for description in descriptions
-    )
+    ]
+    if cell_voltages:
+        entities.extend(
+            BydHvBoxSensor(
+                coordinator, host, CELL_DATA, _module_sensor(key), id_prefix
+            )
+            for key in sorted(pending_cell_keys)
+        )
+        cell_entities_ready = True
+    async_add_entities(entities)
 
 
 class BydHvBoxSensor(CoordinatorEntity[BydCoordinator], SensorEntity):
@@ -566,13 +601,16 @@ class BydHvBoxSensor(CoordinatorEntity[BydCoordinator], SensorEntity):
         # new address later does not create new entities.
         id_prefix = id_prefix or host
         self._attr_unique_id = f"{id_prefix}_{description.key}"
-        self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, id_prefix)},
-            name=f"BYD Battery-Box HV ({host})",
-            manufacturer="BYD",
-            model="Battery-Box HV",
-            configuration_url=f"http://{host}/",
-        )
+        if page == CELL_DATA:
+            self._attr_device_info = _module_device_info(id_prefix, description.key)
+        else:
+            self._attr_device_info = DeviceInfo(
+                identifiers={(DOMAIN, id_prefix)},
+                name=f"BYD Battery-Box HV ({host})",
+                manufacturer="BYD",
+                model="Battery-Box HV",
+                configuration_url=f"http://{host}/",
+            )
         if description.native_unit_of_measurement in (
             UnitOfElectricPotential.VOLT,
             UnitOfElectricCurrent.AMPERE,
