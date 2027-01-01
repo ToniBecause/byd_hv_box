@@ -90,7 +90,16 @@ def _install_homeassistant_stub():
         def __init__(self, coordinator, context=None):
             self.coordinator = coordinator
 
+        @property
+        def available(self):
+            return self.coordinator.last_update_success
+
     class UpdateFailed(Exception):
+        def __init__(self, message="", retry_after=None):
+            super().__init__(message)
+            self.retry_after = retry_after
+
+    class UpdateFailedUnreachable(UpdateFailed):
         pass
 
     class UnitOfElectricCurrent:
@@ -143,6 +152,7 @@ def _install_homeassistant_stub():
         CoordinatorEntity=CoordinatorEntity,
         DataUpdateCoordinator=DataUpdateCoordinator,
         UpdateFailed=UpdateFailed,
+        UpdateFailedUnreachable=UpdateFailedUnreachable,
     )
     config_entries = _module("homeassistant.config_entries", SOURCE_IMPORT="import")
     issue_registry = _module(
@@ -935,6 +945,48 @@ class AuthFailureTests(unittest.TestCase):
             with self.subTest(errors=errors):
                 with self.assertRaises(sensor.UpdateFailed):
                     self.update(errors)
+
+    def test_offline_poll_is_retryable_and_later_data_restores_entity(self):
+        readings = [
+            (
+                {},
+                {
+                    sensor.RUN_PAGE: "Zeitüberschreitung beim Verbindungsaufbau oder Lesen",
+                    sensor.STATISTICS_PAGE: "HTTP-Anfrage fehlgeschlagen (ConnectionError)",
+                },
+            ),
+            ({sensor.RUN_PAGE: {"current": 12.5}}, {}),
+        ]
+
+        async def run_in_executor(func):
+            return readings.pop(0)
+
+        coordinator = make_coordinator()
+        coordinator.hass = SimpleNamespace(async_add_executor_job=run_in_executor)
+        coordinator.name = "BYD"
+        coordinator.last_update_success = True
+        coordinator.data = {sensor.RUN_PAGE: {"current": 12.5}}
+        coordinator._last_errors = {}
+        entity = sensor.BydHvBoxSensor(
+            coordinator, "192.0.2.1", sensor.RUN_PAGE, sensor.RUN_SENSORS[2]
+        )
+
+        with self.assertRaises(sensor.UpdateFailedUnreachable) as failure:
+            asyncio.run(coordinator._async_update_data())
+        coordinator.last_update_success = False
+        self.assertEqual(failure.exception.retry_after, 60)
+        self.assertFalse(entity.available)
+        self.assertEqual(coordinator.data, {sensor.RUN_PAGE: {"current": 12.5}})
+
+        coordinator.data = asyncio.run(coordinator._async_update_data())
+        coordinator.last_update_success = True
+        self.assertTrue(entity.available)
+        self.assertEqual(entity.native_value, 12.5)
+
+    def test_http_server_failure_does_not_use_unreachable_retry(self):
+        with self.assertRaises(sensor.UpdateFailed) as failure:
+            self.update({sensor.RUN_PAGE: "HTTP 500", sensor.STATISTICS_PAGE: "HTTP 500"})
+        self.assertNotIsInstance(failure.exception, sensor.UpdateFailedUnreachable)
 
     def test_partial_401_with_data_is_no_reauthentication(self):
         data = self.update(

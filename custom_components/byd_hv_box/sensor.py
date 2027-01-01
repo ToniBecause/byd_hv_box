@@ -38,6 +38,7 @@ from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
     DataUpdateCoordinator,
     UpdateFailed,
+    UpdateFailedUnreachable,
 )
 
 from .const import CONF_CELL_VOLTAGES, CONF_ID_PREFIX, DOMAIN
@@ -532,7 +533,22 @@ class BydCoordinator(DataUpdateCoordinator[dict[str, dict[str, float | int | str
             # Starts the re-authentication flow in the user interface.
             raise ConfigEntryAuthFailed("Benutzername oder Passwort wurden abgelehnt")
         if not data:
-            raise UpdateFailed("; ".join(f"{page}: {error}" for page, error in errors.items()))
+            message = "; ".join(
+                f"{page}: {error}" for page, error in errors.items()
+            )
+            if errors and all(
+                error.startswith(
+                    (
+                        "Zeitüberschreitung beim Verbindungsaufbau oder Lesen",
+                        "HTTP-Anfrage fehlgeschlagen",
+                    )
+                )
+                for error in errors.values()
+            ):
+                raise UpdateFailedUnreachable(
+                    message, retry_after=UPDATE_INTERVAL.total_seconds()
+                )
+            raise UpdateFailed(message)
         return data
 
 
