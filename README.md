@@ -27,6 +27,8 @@ Die Überwachung einzelner Zellspannungen wurde an einer älteren BYD Battery-Bo
 3. Öffne **Einstellungen → Geräte & Dienste → Integration hinzufügen** und wähle **BYD HV BOX**.
 4. Gib die lokale Adresse deines Akkus und die Zugangsdaten seiner Weboberfläche ein. Mit **Zellen und Module überwachen** schaltest du die einzelnen Zellspannungen und die Modul-Diagnosewerte ein. Beim Speichern prüft die Integration, ob sie den Akku erreicht und die Anmeldung akzeptiert wird.
 
+GitHub zählt Downloads des an Releases angehängten Installations-ZIPs. Downloads von vor dem Anfügen des Assets sind nicht rückwirkend verfügbar.
+
 Die Einstellung **Zellen und Module überwachen** änderst du später unter **Einstellungen → Geräte & Dienste → BYD HV BOX → Konfigurieren**. Die Integration lädt sich danach selbst neu.
 
 Ändert sich die Adresse oder das Passwort des Akkus, öffnest du unter **Einstellungen → Geräte & Dienste → BYD HV BOX** das Menü (⋮) des Eintrags und wählst **Neu konfigurieren**. Deine Sensoren und ihr Verlauf bleiben dabei erhalten, auch wenn sich die Adresse ändert. Lehnt der Akku die gespeicherten Zugangsdaten ab, zeigt Home Assistant selbst eine Meldung an, über die du die neuen Zugangsdaten eingibst.
@@ -123,6 +125,8 @@ Individual cell voltage monitoring was tested on a legacy BYD Battery-Box HV 10.
 2. Restart Home Assistant.
 3. Open **Settings → Devices & services → Add integration** and choose **BYD HV BOX**.
 4. Enter your battery’s local address and the credentials of its web interface. **Monitor cells and modules** switches on the individual cell voltages and the module diagnostics. When you submit the form, the integration checks that it can reach the battery and that the login is accepted.
+
+GitHub counts downloads of the installation ZIP attached to releases. Downloads from before the asset was attached are not available retroactively.
 
 You can change **Monitor cells and modules** later under **Settings → Devices & services → BYD HV BOX → Configure**. The integration reloads itself afterwards.
 

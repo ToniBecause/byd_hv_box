@@ -1,0 +1,62 @@
+name: Upload HACS release asset
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  upload-asset:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name }}
+          persist-credentials: false
+
+      - name: Build and validate integration archive
+        env:
+          ARCHIVE_PATH: ${{ runner.temp }}/byd_hv_box.zip
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          from zipfile import ZIP_DEFLATED, ZipFile
+
+          integration = Path("custom_components/byd_hv_box")
+          archive_path = Path(os.environ["ARCHIVE_PATH"])
+          hacs = json.loads(Path("hacs.json").read_text(encoding="utf-8"))
+          if hacs.get("zip_release") is not True or hacs.get("filename") != archive_path.name:
+              raise SystemExit("hacs.json must name this ZIP and enable zip_release")
+
+          paths = sorted(integration.rglob("*"))
+          if any(path.is_symlink() for path in paths):
+              raise SystemExit("Integration archive cannot contain symbolic links")
+          files = [path for path in paths if path.is_file()]
+          if not files or integration / "manifest.json" not in files:
+              raise SystemExit("Integration archive is missing its manifest or content")
+
+          archive_path.parent.mkdir(parents=True, exist_ok=True)
+          with ZipFile(archive_path, "w", ZIP_DEFLATED) as archive:
+              for path in files:
+                  archive.write(path, path.relative_to(integration).as_posix())
+
+          with ZipFile(archive_path) as archive:
+              names = archive.namelist()
+              if "manifest.json" not in names or "__init__.py" not in names:
+                  raise SystemExit("Integration files must be at the ZIP root")
+              if any(name.startswith(("custom_components/", "byd_hv_box/")) for name in names):
+                  raise SystemExit("ZIP must not contain an extra integration directory")
+              if any(Path(name).is_absolute() or ".." in Path(name).parts for name in names):
+                  raise SystemExit("ZIP contains an unsafe path")
+          PY
+
+      - name: Attach archive to this release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          ARCHIVE_PATH: ${{ runner.temp }}/byd_hv_box.zip
+        run: gh release upload "$RELEASE_TAG" "$ARCHIVE_PATH" --repo "$GITHUB_REPOSITORY" --clobber
