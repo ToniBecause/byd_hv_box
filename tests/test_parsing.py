@@ -827,6 +827,14 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(created[1], "refreshed")
         self.assertEqual(len(entities), 17)
 
+    def test_successful_initial_setup_logs_connection_once(self):
+        with mock.patch.object(sensor._LOGGER, "info") as info:
+            self.setup_entry(dict(self.BASE), {})
+        info.assert_called_once_with(
+            "BYD HV BOX (%s): Verbindung hergestellt",
+            "192.0.2.1",
+        )
+
     def test_initial_module_entities_are_added_after_main_device_entities(self):
         class FakeCoordinator:
             def __init__(self, hass, host, username, password, add_cells, config_entry):
@@ -885,6 +893,34 @@ class AuthFailureTests(unittest.TestCase):
         coordinator.last_update_success = True
         coordinator._last_errors = {}
         return asyncio.run(coordinator._async_update_data())
+
+    def test_successful_poll_does_not_log_a_success_message(self):
+        with mock.patch.object(sensor._LOGGER, "warning") as warning:
+            self.update({}, data={sensor.RUN_PAGE: {"current": 1.0}})
+        warning.assert_not_called()
+
+    def test_unchanged_error_is_logged_only_once_with_byd_page(self):
+        with mock.patch.object(sensor._LOGGER, "warning") as warning:
+            coordinator = make_coordinator()
+            coordinator.hass = SimpleNamespace(
+                async_add_executor_job=lambda func: asyncio.sleep(
+                    0,
+                    result=(
+                        {sensor.RUN_PAGE: {"current": 1.0}},
+                        {sensor.RUN_PAGE: "HTTP 500"},
+                    ),
+                )
+            )
+            coordinator.name = "BYD HV BOX (192.0.2.1)"
+            coordinator.last_update_success = True
+            coordinator._last_errors = {}
+            asyncio.run(coordinator._async_update_data())
+            asyncio.run(coordinator._async_update_data())
+        warning.assert_called_once()
+        message = warning.call_args.args
+        self.assertEqual(message[0], "%s: BYD-Seite %s: %s")
+        self.assertIn("Run Data", message)
+        self.assertIn("HTTP 500", message)
 
     def test_rejected_login_starts_reauthentication(self):
         with self.assertRaises(sensor.ConfigEntryAuthFailed):

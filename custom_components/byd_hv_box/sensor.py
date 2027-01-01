@@ -64,6 +64,17 @@ PLATFORM_SCHEMA = SENSOR_PLATFORM_SCHEMA.extend(
 )
 
 
+def _page_label(page):
+    """Return a short, user-facing name for a BYD page or data side."""
+    if page == RUN_PAGE:
+        return "Run Data"
+    if page == STATISTICS_PAGE:
+        return "Statistik"
+    if page == CELL_DATA:
+        return "Modul-/Zellenwerte"
+    return page
+
+
 def _sensor(
     key,
     name,
@@ -510,7 +521,12 @@ class BydCoordinator(DataUpdateCoordinator[dict[str, dict[str, float | int | str
             if self._last_errors.get(page) != error and (
                 data or (not self.last_update_success and error.startswith("HTTP 401"))
             ):
-                _LOGGER.warning("%s: %s: %s", self.name, page, error)
+                _LOGGER.warning(
+                    "%s: BYD-Seite %s: %s",
+                    self.name,
+                    _page_label(page),
+                    error,
+                )
         self._last_errors = errors
         if not data and errors and all(e.startswith("HTTP 401") for e in errors.values()):
             # Starts the re-authentication flow in the user interface.
@@ -587,6 +603,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     )
     # Raises ConfigEntryNotReady if the battery cannot be read, so HA retries.
     await coordinator.async_config_entry_first_refresh()
+    _LOGGER.info("BYD HV BOX (%s): Verbindung hergestellt", host)
     entities = [
         BydHvBoxSensor(coordinator, host, page, description, id_prefix)
         for page, descriptions in (
