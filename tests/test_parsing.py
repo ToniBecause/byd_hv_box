@@ -28,6 +28,7 @@ from unittest import mock
 SENSOR_PATH = (
     Path(__file__).resolve().parents[1] / "custom_components" / "byd_hv_box" / "sensor.py"
 )
+INIT_PATH = SENSOR_PATH.with_name("__init__.py")
 
 
 def _module(name, **attrs):
@@ -136,6 +137,7 @@ def _install_homeassistant_stub():
         CONF_PASSWORD="password",
         CONF_USERNAME="username",
         EntityCategory=EntityCategory,
+        Platform=SimpleNamespace(SENSOR="sensor"),
         UnitOfElectricCurrent=UnitOfElectricCurrent,
         UnitOfElectricPotential=UnitOfElectricPotential,
         UnitOfEnergy=UnitOfEnergy,
@@ -154,7 +156,12 @@ def _install_homeassistant_stub():
         UpdateFailed=UpdateFailed,
         UpdateFailedUnreachable=UpdateFailedUnreachable,
     )
-    config_entries = _module("homeassistant.config_entries", SOURCE_IMPORT="import")
+    config_entries = _module(
+        "homeassistant.config_entries",
+        ConfigEntry=type("ConfigEntry", (), {}),
+        SOURCE_IMPORT="import",
+    )
+    core = _module("homeassistant.core", HomeAssistant=type("HomeAssistant", (), {}))
     issue_registry = _module(
         "homeassistant.helpers.issue_registry",
         async_create_issue=lambda *args, **kwargs: None,
@@ -162,10 +169,13 @@ def _install_homeassistant_stub():
     )
     device_registry = _module("homeassistant.helpers.device_registry", DeviceInfo=dict)
     exceptions = _module(
-        "homeassistant.exceptions", ConfigEntryAuthFailed=type("ConfigEntryAuthFailed", (Exception,), {})
+        "homeassistant.exceptions",
+        ConfigEntryAuthFailed=type("ConfigEntryAuthFailed", (Exception,), {}),
+        ConfigEntryNotReady=type("ConfigEntryNotReady", (Exception,), {}),
     )
     homeassistant.config_entries = config_entries
     homeassistant.exceptions = exceptions
+    homeassistant.core = core
     helpers.issue_registry = issue_registry
     helpers.device_registry = device_registry
     homeassistant.components = components
@@ -180,6 +190,9 @@ try:
     import voluptuous  # noqa: F401
 except ImportError:
     _install_voluptuous_stub()
+else:
+    if not hasattr(voluptuous, "Optional"):
+        voluptuous.Optional = lambda key, default=None: key
 try:
     import homeassistant.components.sensor  # noqa: F401
 except ImportError:
@@ -194,6 +207,10 @@ _spec = importlib.util.spec_from_file_location("byd_hv_box.sensor", SENSOR_PATH)
 sensor = importlib.util.module_from_spec(_spec)
 sys.modules["byd_hv_box.sensor"] = sensor
 _spec.loader.exec_module(sensor)
+_init_spec = importlib.util.spec_from_file_location("byd_hv_box.__init__", INIT_PATH)
+integration = importlib.util.module_from_spec(_init_spec)
+sys.modules["byd_hv_box.__init__"] = integration
+_init_spec.loader.exec_module(integration)
 
 
 RUN_HTML = """
@@ -322,6 +339,7 @@ def make_coordinator():
     coordinator = object.__new__(sensor.BydCoordinator)
     coordinator._base_url = "http://192.0.2.1/asp/"
     coordinator._selection_url = "http://192.0.2.1/goform/SetRunData"
+    coordinator._cell_voltages = True
     return coordinator
 
 
@@ -810,31 +828,28 @@ class SetupTests(unittest.TestCase):
             [("byd_hv_box", {"source": sensor.SOURCE_IMPORT}, config)],
         )
 
-    def setup_entry(self, data, options):
-        created = []
-
+    def setup_entry(self, data, options, coordinator_data=None):
         class FakeCoordinator:
-            def __init__(self, hass, host, username, password, add_cells, config_entry):
-                created.append((host, username, password, add_cells, config_entry))
-                self.data = {}
+            def __init__(self):
+                self.data = coordinator_data or {}
+                self.add_cells = None
 
-            async def async_config_entry_first_refresh(self):
-                created.append("refreshed")
+            def set_add_cell_entities(self, callback):
+                self.add_cells = callback
 
+        coordinator = FakeCoordinator()
         entry = SimpleNamespace(data=data, options=options)
+        entry.entry_id = "entry-1"
+        hass = SimpleNamespace(data={"byd_hv_box": {entry.entry_id: coordinator}})
         entities = []
-        with mock.patch.object(sensor, "BydCoordinator", FakeCoordinator):
-            asyncio.run(sensor.async_setup_entry(None, entry, entities.extend))
-        return created, entities, entry
+        asyncio.run(sensor.async_setup_entry(hass, entry, entities.extend))
+        return coordinator, entities, entry
 
     BASE = {"host": "192.0.2.1", "username": "user", "password": "pw"}
 
-    def test_entry_creates_all_standard_sensors_after_the_first_refresh(self):
-        created, entities, entry = self.setup_entry(dict(self.BASE), {})
-        self.assertEqual(created[0][:3], ("192.0.2.1", "user", "pw"))
-        self.assertIsNone(created[0][3])
-        self.assertIs(created[0][4], entry)
-        self.assertEqual(created[1], "refreshed")
+    def test_entry_creates_all_standard_sensors_from_existing_coordinator(self):
+        coordinator, entities, _entry = self.setup_entry(dict(self.BASE), {})
+        self.assertIsNone(coordinator.add_cells)
         self.assertEqual(len(entities), 17)
 
     def test_successful_initial_setup_logs_connection_once(self):
@@ -846,21 +861,11 @@ class SetupTests(unittest.TestCase):
         )
 
     def test_initial_module_entities_are_added_after_main_device_entities(self):
-        class FakeCoordinator:
-            def __init__(self, hass, host, username, password, add_cells, config_entry):
-                self.data = {}
-                self.add_cells = add_cells
-
-            async def async_config_entry_first_refresh(self):
-                self.add_cells(["array_01_module_01_voltage"])
-
-        entities = []
-        entry = SimpleNamespace(
-            data={**self.BASE, "cell_voltages": True}, options={}
+        _coordinator, entities, _entry = self.setup_entry(
+            {**self.BASE, "cell_voltages": True},
+            {},
+            {sensor.CELL_DATA: {"array_01_module_01_voltage": 3.3}},
         )
-        with mock.patch.object(sensor, "BydCoordinator", FakeCoordinator):
-            asyncio.run(sensor.async_setup_entry(None, entry, entities.extend))
-
         self.assertEqual(len(entities), 18)
         self.assertEqual(entities[0]._attr_device_info["identifiers"], {("byd_hv_box", "192.0.2.1")})
         self.assertEqual(
@@ -877,19 +882,127 @@ class SetupTests(unittest.TestCase):
         ]
         for extra, options, enabled in cases:
             with self.subTest(extra=extra, options=options):
-                created, _, _ = self.setup_entry({**self.BASE, **extra}, options)
-                self.assertEqual(created[0][3] is not None, enabled)
+                coordinator, _, _ = self.setup_entry({**self.BASE, **extra}, options)
+                self.assertEqual(coordinator.add_cells is not None, enabled)
 
     def test_cell_callback_adds_one_entity_per_new_key(self):
-        created, entities, _ = self.setup_entry({**self.BASE, "cell_voltages": True}, {})
+        coordinator, entities, _ = self.setup_entry(
+            {**self.BASE, "cell_voltages": True}, {}
+        )
         before = len(entities)
-        created[0][3](["array_01_module_01_voltage", "array_01_module_01_power"])
+        coordinator.add_cells(
+            ["array_01_module_01_voltage", "array_01_module_01_power"]
+        )
         added = entities[before:]
         self.assertEqual(
             [entity.entity_description.key for entity in added],
             ["array_01_module_01_voltage", "array_01_module_01_power"],
         )
         self.assertTrue(all(entity._page == sensor.CELL_DATA for entity in added))
+
+
+class EntrySetupRetryTests(unittest.TestCase):
+    BASE = {"host": "192.0.2.1", "username": "user", "password": "pw"}
+
+    def make_hass(self, events, entities, entry):
+        hass = SimpleNamespace(data={})
+
+        async def forward_entry_setups(forwarded_entry, platforms):
+            events.append(("forward", platforms))
+            await sensor.async_setup_entry(hass, forwarded_entry, entities.extend)
+
+        hass.config_entries = SimpleNamespace(
+            async_forward_entry_setups=forward_entry_setups
+        )
+        return hass
+
+    def test_first_refresh_completes_before_platform_forwarding(self):
+        events = []
+        entities = []
+        entry = SimpleNamespace(
+            entry_id="entry-1",
+            data={**self.BASE, "cell_voltages": False},
+            options={"cell_voltages": True},
+        )
+        hass = self.make_hass(events, entities, entry)
+        created = []
+
+        class FakeCoordinator:
+            def __init__(self, *args, **kwargs):
+                self.data = {}
+                self.args = args
+                self.kwargs = kwargs
+                created.append(self)
+
+            async def async_config_entry_first_refresh(self):
+                events.append("refresh")
+                self.data = {sensor.RUN_PAGE: {}, sensor.STATISTICS_PAGE: {}}
+
+            def set_add_cell_entities(self, callback):
+                self.add_cells = callback
+
+        with mock.patch.object(integration, "BydCoordinator", FakeCoordinator):
+            self.assertTrue(asyncio.run(integration.async_setup_entry(hass, entry)))
+
+        self.assertEqual(events, ["refresh", ("forward", ["sensor"])])
+        self.assertEqual(len(entities), 17)
+        self.assertIs(hass.data["byd_hv_box"][entry.entry_id], created[0])
+        self.assertEqual(created[0].args, (hass, "192.0.2.1", "user", "pw"))
+        self.assertEqual(
+            created[0].kwargs,
+            {"config_entry": entry, "cell_voltages": True},
+        )
+
+    def test_offline_start_retries_before_forwarding_and_then_creates_entities(self):
+        events = []
+        entities = []
+        entry = SimpleNamespace(entry_id="entry-2", data=dict(self.BASE), options={})
+        hass = self.make_hass(events, entities, entry)
+        created = []
+        not_ready = sys.modules["homeassistant.exceptions"].ConfigEntryNotReady
+
+        class FakeCoordinator:
+            def __init__(self, *args, **kwargs):
+                self.data = {}
+                created.append(self)
+
+            async def async_config_entry_first_refresh(self):
+                events.append("refresh")
+                if len(created) == 1:
+                    raise not_ready("battery is offline")
+                self.data = {sensor.RUN_PAGE: {}, sensor.STATISTICS_PAGE: {}}
+
+            def set_add_cell_entities(self, callback):
+                self.add_cells = callback
+
+        with mock.patch.object(integration, "BydCoordinator", FakeCoordinator):
+            with self.assertRaises(not_ready):
+                asyncio.run(integration.async_setup_entry(hass, entry))
+            self.assertEqual(events, ["refresh"])
+            self.assertNotIn("byd_hv_box", hass.data)
+
+            self.assertTrue(asyncio.run(integration.async_setup_entry(hass, entry)))
+
+        self.assertEqual(events, ["refresh", "refresh", ("forward", ["sensor"])])
+        self.assertEqual(len(created), 2)
+        self.assertIs(hass.data["byd_hv_box"][entry.entry_id], created[1])
+        self.assertEqual(len(entities), 17)
+
+    def test_unload_removes_coordinator_only_when_platform_unload_succeeds(self):
+        coordinator = object()
+        entry = SimpleNamespace(entry_id="entry-3")
+        hass = SimpleNamespace(
+            data={"byd_hv_box": {entry.entry_id: coordinator}},
+            config_entries=SimpleNamespace(
+                async_unload_platforms=mock.AsyncMock(return_value=False)
+            ),
+        )
+        self.assertFalse(asyncio.run(integration.async_unload_entry(hass, entry)))
+        self.assertIs(hass.data["byd_hv_box"][entry.entry_id], coordinator)
+
+        hass.config_entries.async_unload_platforms = mock.AsyncMock(return_value=True)
+        self.assertTrue(asyncio.run(integration.async_unload_entry(hass, entry)))
+        self.assertNotIn(entry.entry_id, hass.data["byd_hv_box"])
 
 
 class AuthFailureTests(unittest.TestCase):
@@ -1007,19 +1120,19 @@ class StableIdTests(unittest.TestCase):
         self.assertEqual(entity._attr_device_info["configuration_url"], "http://192.0.2.99/")
 
     def entities(self, data):
-        created = []
-
         class FakeCoordinator:
-            def __init__(self, hass, host, username, password, add_cells, config_entry):
-                self.data = {}
+            data = {}
 
-            async def async_config_entry_first_refresh(self):
-                pass
+            def set_add_cell_entities(self, callback):
+                self.add_cells = callback
 
         entities = []
         entry = SimpleNamespace(data=data, options={})
-        with mock.patch.object(sensor, "BydCoordinator", FakeCoordinator):
-            asyncio.run(sensor.async_setup_entry(None, entry, entities.extend))
+        entry.entry_id = "stable-id-entry"
+        hass = SimpleNamespace(
+            data={"byd_hv_box": {entry.entry_id: FakeCoordinator()}}
+        )
+        asyncio.run(sensor.async_setup_entry(hass, entry, entities.extend))
         return entities
 
     def test_entry_with_a_new_address_keeps_the_old_ids(self):
