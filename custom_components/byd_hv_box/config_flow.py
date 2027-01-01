@@ -36,7 +36,7 @@ def _login_schema(defaults: Mapping[str, Any], *, host: bool) -> vol.Schema:
     if host:
         fields[vol.Required(CONF_HOST, default=defaults.get(CONF_HOST, ""))] = str
     fields[vol.Required(CONF_USERNAME, default=defaults.get(CONF_USERNAME, ""))] = str
-    fields[vol.Required(CONF_PASSWORD, default=defaults.get(CONF_PASSWORD, ""))] = PASSWORD
+    fields[vol.Required(CONF_PASSWORD)] = PASSWORD
     return vol.Schema(fields)
 
 
