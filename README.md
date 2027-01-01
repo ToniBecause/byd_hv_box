@@ -8,7 +8,7 @@
 
 ### Funktionen
 
-- **Gemeinsame Abfrage** — Ein einziger Daten-Coordinator von Home Assistant aktualisiert die Messwerte alle 60 Sekunden. Alle Sensoren nutzen dieselben Ergebnisse. Die Netzwerkanfragen laufen im Hintergrund, mit Zeitlimits für Verbindungsaufbau und Lesen.
+- **Gemeinsame Abfrage** — Ein einziger Daten-Coordinator von Home Assistant aktualisiert die Messwerte alle 60 Sekunden. Alle Sensoren nutzen dieselben Ergebnisse. Die Netzwerkanfragen laufen im Hintergrund, mit Zeitlimits für Verbindungsaufbau und Lesen. Ist der Speicher vorübergehend nicht erreichbar, bleiben die Sensoren währenddessen nicht verfügbar; die Integration prüft im 60-Sekunden-Takt weiter und aktualisiert sie nach erfolgreicher Verbindung automatisch.
 - **Optionale Zell- und Modulüberwachung** — Mit der Option **Zellen und Module überwachen** (`cell_voltages`) liest die Integration einzelne Zellspannungen, Modul-Seriennummern, Modulspannungen, Zellspannungsdifferenzen, Temperaturmessungen und den bei jeder Zelle angezeigten `BalanceCtrl`-Zustand. Die Nummern der Module, Zellen und Temperatursensoren ermittelt die Integration aus den Daten, die der Akku meldet.
 - **Leistung in Watt** — Die Integration rechnet Leistung, die in Kilowatt gemeldet wird, in Watt um. Hat das Leistungsfeld keine erkannte Einheit, nutzt sie Pack-Spannung mal Strom, sofern beide Werte vorliegen.
 - **Anzeigegenauigkeit** — Spannungs-, Strom- und Energiesensoren zeigen standardmäßig drei Nachkommastellen. Die Anzeigeeinstellungen pro Entität in Home Assistant haben Vorrang.
@@ -105,7 +105,7 @@ Monitor a legacy BYD Battery-Box HV through its local web interface. The integra
 
 ### Features
 
-- **Shared polling** — A single Home Assistant data coordinator refreshes the readings every 60 seconds. Sensors share the results. Network requests run in the background with connection and read timeouts.
+- **Shared polling** — A single Home Assistant data coordinator refreshes the readings every 60 seconds. Sensors share the results. Network requests run in the background with connection and read timeouts. If the battery is temporarily unreachable, sensors stay unavailable during the outage; the integration keeps retrying every 60 seconds and updates them automatically after connectivity returns.
 - **Optional cell and module monitoring** — Enable **Monitor cells and modules** (`cell_voltages`) to read individual cell voltages, module serial numbers, module voltages, cell voltage differences, temperature measurements, and the `BalanceCtrl` state shown for each cell. The integration discovers module, cell, and temperature sensor numbers from the data reported by the battery.
 - **Power in watts** — The integration converts power reported in kilowatts to watts. If the power field has no recognized unit, it uses pack voltage multiplied by current when both readings are available.
 - **Display precision** — Voltage, current, and energy sensors default to three decimal places. Home Assistant’s per-entity display settings take precedence.
