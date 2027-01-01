@@ -390,7 +390,14 @@ class BydCoordinator(DataUpdateCoordinator[dict[str, dict[str, float | int | str
     """Share one refresh of the system and optional cell readings."""
 
     def __init__(
-        self, hass, host, username, password, add_cell_entities=None, config_entry=None
+        self,
+        hass,
+        host,
+        username,
+        password,
+        add_cell_entities=None,
+        config_entry=None,
+        cell_voltages=None,
     ):
         super().__init__(
             hass,
@@ -405,7 +412,16 @@ class BydCoordinator(DataUpdateCoordinator[dict[str, dict[str, float | int | str
         self._auth = HTTPBasicAuth(username, password)
         self._last_errors = {}
         self._add_cell_entities = add_cell_entities
+        self._cell_voltages = (
+            add_cell_entities is not None if cell_voltages is None else cell_voltages
+        )
         self._known_cells = set()
+
+    def set_add_cell_entities(self, callback):
+        """Set the platform callback after the initial coordinator refresh."""
+        self._add_cell_entities = callback
+        if callback is not None:
+            self._known_cells.update((self.data or {}).get(CELL_DATA, {}))
 
     def _select_module(self, session, array, module):
         response = session.post(
@@ -498,7 +514,7 @@ class BydCoordinator(DataUpdateCoordinator[dict[str, dict[str, float | int | str
                         run_html = response.text
                 else:
                     errors[page] = "HTTP 200 ohne erkennbare BYD-Messwerte (HTML oder Anmeldung prüfen)"
-            if self._add_cell_entities is not None and run_html is not None:
+            if self._cell_voltages and run_html is not None:
                 if cell_data := self._read_cells(session, run_html, errors):
                     cell_data.update(
                         _module_power(cell_data, data[RUN_PAGE].get("current"))
@@ -597,6 +613,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
     cell_voltages = entry.options.get(
         CONF_CELL_VOLTAGES, entry.data.get(CONF_CELL_VOLTAGES, False)
     )
+    coordinator = hass.data[DOMAIN][entry.entry_id]
     pending_cell_keys = set()
     cell_entities_ready = False
 
@@ -612,13 +629,13 @@ async def async_setup_entry(hass, entry, async_add_entities):
             for key in keys
         )
 
-    coordinator = BydCoordinator(
-        hass, host, entry.data[CONF_USERNAME], entry.data[CONF_PASSWORD],
-        add_cell_entities if cell_voltages else None,
-        config_entry=entry,
+    coordinator.set_add_cell_entities(
+        add_cell_entities if cell_voltages else None
     )
-    # Raises ConfigEntryNotReady if the battery cannot be read, so HA retries.
-    await coordinator.async_config_entry_first_refresh()
+    if cell_voltages:
+        pending_cell_keys.update(
+            (coordinator.data or {}).get(CELL_DATA, {}).keys()
+        )
     _LOGGER.info("BYD HV BOX (%s): Verbindung hergestellt", host)
     entities = [
         BydHvBoxSensor(coordinator, host, page, description, id_prefix)
